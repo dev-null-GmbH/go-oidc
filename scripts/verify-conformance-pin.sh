@@ -7,13 +7,36 @@ source_root="${RELEASE_SOURCE_ROOT:-$tool_root}"
 source_root="$(cd "$source_root" && pwd)"
 cd "$source_root"
 
+python3 "$tool_root/scripts/conformance-release-images.py" >/dev/null
+if [[ "$source_root" != "$tool_root" ]] && grep -q '^CS_MAVEN_IMAGE = ' Makefile; then
+  # Use the independently reviewed checker object from the trusted full checkout.
+  # Release source files select a known policy but never supply executable bytes.
+  revision="$(git -C "$source_root" rev-parse HEAD)"
+  if ! git -C "$tool_root" merge-base --is-ancestor "$revision" c120911f6946028fcc5d1a12147789c2a2377e91; then
+    echo "A new release cannot use the historical image layout" >&2
+    exit 1
+  fi
+  legacy_checker="$(git -C "$tool_root" rev-parse "${revision}:scripts/verify-conformance-pin.sh")"
+  case "$legacy_checker" in
+    b4cca06dad6eadf1c03aa789d3fd374bb16495ee|4f960eca1763dae6fdc7af7acfe67c1015e3a167|\
+    6c381e7b0541c807443131048993b14da5eaf1df|ec3efb9136cd7db7c44146ffc4e157e07537577c|\
+    1e17ab6d92c3a61941d60d36ad3d3776aa7da70b|fedb9ab243c7b2814a8906f690126eeab9455cf2|\
+    41d1de31bf9e9b4c8bc8cc77f56d4b433746cdc3) ;;
+    *) echo "Unrecognized historical conformance pin policy" >&2; exit 1 ;;
+  esac
+  checker="$(mktemp)"
+  trap 'rm -f -- "$checker"' EXIT
+  git -C "$tool_root" cat-file blob "$legacy_checker" > "$checker"
+  RELEASE_SOURCE_ROOT="$source_root" bash "$checker"
+  exit
+fi
+
 readonly expected_version="release-v5.3.5"
 readonly expected_commit="246b2c14b8562012b02d0ac462d667fe49e1a937"
 readonly expected_python="3.14.10"
-readonly expected_maven_image="maven:3.9.16-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320"
 readonly expected_mongo_image="mongo:8.3.13@sha256:e16e606f792ea89d2b4907b54e5e31eb86a7a23e27231dce3a982cc8f2d73cd2"
-readonly expected_nginx_image="nginx:1.31.9@sha256:84f7876d21d154885f99554d7ae325d8c2213f9169726ea7ab60642f2573a787"
-readonly expected_temurin_image="eclipse-temurin:21@sha256:8ad118b146aa92da815b576441acd6b42b38236797ad0b6edc8c200b85bb0734"
+readonly expected_nginx_image="registry.gitlab.com/openid/conformance-suite/nginx:release-v5.3.5@sha256:fd5ae05bf2a8f246f600b16a198dd670051bbad44f0b59d903da6e294e02707d"
+readonly expected_server_image="registry.gitlab.com/openid/conformance-suite:release-v5.3.5@sha256:576ad9d6ea4230a6d58623a03c17c74e2ae1438cceec252f8721daa53a705961"
 readonly expected_cache_schema="v3-dependencies-only"
 
 make_value() {
@@ -38,10 +61,8 @@ require_literal() {
 
 make_version="$(make_value CS_VERSION)"
 make_commit="$(make_value CS_COMMIT)"
-make_maven_image="$(make_value CS_MAVEN_IMAGE)"
 workflow_version="$(workflow_value CS_VERSION)"
 workflow_commit="$(workflow_value CS_COMMIT)"
-workflow_maven_image="$(workflow_value CS_MAVEN_IMAGE)"
 workflow_python="$(workflow_value PYTHON_VERSION)"
 workflow_cache_schema="$(workflow_value CS_CACHE_SCHEMA)"
 
@@ -67,21 +88,16 @@ if [[ "$workflow_cache_schema" != "$expected_cache_schema" ]]; then
     "$expected_cache_schema" "$workflow_cache_schema" >&2
   exit 1
 fi
-if [[ "$make_maven_image" != "$expected_maven_image" || \
-      "$workflow_maven_image" != "$expected_maven_image" ]]; then
-  printf 'Conformance Maven image drift: expected %s (Makefile=%s workflow=%s)\n' \
-    "$expected_maven_image" "$make_maven_image" "$workflow_maven_image" >&2
-  exit 1
-fi
-
-require_literal .github/workflows/conformance.yml "$expected_maven_image"
+require_literal docker-compose.yml "$expected_server_image"
+require_literal docker-compose.yml "$expected_nginx_image"
 require_literal docker-compose.yml "$expected_mongo_image"
+require_literal docker-compose.yml './scripts/conformance-log-index.js:/docker-entrypoint-initdb.d/conformance-log-index.js:ro'
 if [[ "$(tail -n 3 docker-compose.yml)" != $'networks:\n  default:\n    enable_ipv6: true' ]]; then
   echo "Conformance default network must explicitly enable IPv6" >&2
   exit 1
 fi
-if [[ "$(grep -E '^[[:space:]]+--openid[.]mongodb[.]targetFeatureCompatibilityVersion=' docker-compose.yml)" != \
-      "      --openid.mongodb.targetFeatureCompatibilityVersion=8.3" ]]; then
+if [[ "$(grep -E '^[[:space:]]+-Dopenid[.]mongodb[.]targetFeatureCompatibilityVersion=' docker-compose.yml)" != \
+      "        -Dopenid.mongodb.targetFeatureCompatibilityVersion=8.3" ]]; then
   echo "Conformance MongoDB FCV must be pinned once to 8.3" >&2
   exit 1
 fi
@@ -90,22 +106,19 @@ require_literal docker-compose.yml \
 require_literal docker-compose.yml \
   './examples/keys/server.key:/etc/ssl/private/nginx-selfsigned.key:ro'
 require_literal scripts/prepare-conformance-suite.sh "$expected_commit"
-require_literal scripts/prepare-conformance-suite.sh "$expected_nginx_image"
-require_literal scripts/prepare-conformance-suite.sh "$expected_temurin_image"
 require_literal scripts/prepare-conformance-suite.sh \
-  'a0d5fd58f15fb1cd7bae4103ee9b637e7c64a66fee18f374e6062a75e0b2acdd'
+  '30bffed4f9796701eeb0d78a853010a9fdc16aad7e10a054a14f12bf19b4ef25'
 require_literal scripts/prepare-conformance-suite.sh \
-  '6a135eccd81000b2d1fb21d1e6d57688a163624c00e1f71b713835fe7a79e9d6'
-require_literal .github/workflows/conformance.yml \
-  './scripts/prepare-conformance-suite.sh --self-test conformance-suite'
+  '17c274d3053a0d354b849682b123fbfc78928b7a0a3205dd116ac1dabf929f07'
+require_literal docker-compose.yml \
+  './conformance-suite/conformance-runtime/dual-stack.conf:/etc/oidf/dual-stack.conf:ro'
+require_literal Makefile 'scripts/verify-conformance-results.py --run'
 require_literal .github/workflows/conformance.yml \
   "hashFiles('scripts/conformance-requirements.lock', 'scripts/prepare-conformance-suite.sh', 'docker-compose.yml', 'Makefile')"
 require_literal .github/workflows/conformance.yml \
   "./scripts/prepare-conformance-suite.sh conformance-suite"
 require_literal .github/workflows/conformance.yml \
   "./scripts/generate-conformance-certificates.sh"
-require_literal .github/workflows/conformance.yml \
-  '${{ env.MAVEN_CACHE_DIR }}'
 require_literal .github/workflows/conformance.yml \
   '${{ env.PIP_CACHE_DIR }}'
 require_literal Makefile "./scripts/prepare-conformance-suite.sh conformance-suite"
@@ -116,35 +129,22 @@ require_literal scripts/generate-conformance-certificates.sh \
 
 if grep -Eq '^[[:space:]]+path:[[:space:]]+conformance-suite$' \
   .github/workflows/conformance.yml; then
-  echo "Conformance checkout, venv, and JAR must never be restored from cache" >&2
+  echo "Conformance checkout and venv must never be restored from cache" >&2
   exit 1
 fi
-if [[ "$(grep -c 'git init --quiet conformance-suite' \
-  .github/workflows/conformance.yml)" != "2" ||
-      "$(grep -c 'mvn -B clean package -DskipTests=true' \
-  .github/workflows/conformance.yml)" != "1" ||
-      "$(grep -c 'sha256sum --check --status' \
-  .github/workflows/conformance.yml)" != "1" ]]; then
-  echo "Every conformance phase needs a fresh checkout; the JAR must be built once and digest-verified" >&2
+if grep -Eq '^[[:space:]]*(build|entrypoint):|/server/fapi-test-suite[.]jar|:/server/' docker-compose.yml; then
+  echo "Conformance must run directly from the three pinned images" >&2
   exit 1
 fi
-
-if [[ "$(grep -Fc 'for attempt in 1 2 3 4; do' \
-  .github/workflows/conformance.yml)" != "1" ||
-      "$(grep -Fc 'timeout --kill-after=10s 120s docker pull "$CS_MAVEN_IMAGE"' \
-  .github/workflows/conformance.yml)" != "1" ||
-      "$(grep -Fc 'docker run --rm --pull=never \' \
-  .github/workflows/conformance.yml)" != "1" ]]; then
-  echo "The single JAR build must use the bounded pinned-image pull contract" >&2
-  exit 1
-fi
+require_literal .github/workflows/conformance.yml 'run: make setup-cs'
+require_literal .github/workflows/conformance.yml 'git init --quiet conformance-suite'
 
 certificate_generation_line="$(
   grep -nF './scripts/generate-conformance-certificates.sh' \
     .github/workflows/conformance.yml | cut -d: -f1
 )"
 suite_start_line="$(
-  grep -nF 'docker compose up --build --detach' \
+  grep -nF 'docker compose up --no-build --detach' \
     .github/workflows/conformance.yml | cut -d: -f1
 )"
 server_start_line="$(
