@@ -1,8 +1,13 @@
-CS_VERSION = release-v5.3.4
-CS_COMMIT = 23353b36957d6466010de767c812d2c91ed37638
-CS_MAVEN_IMAGE = maven:3.9.16-eclipse-temurin-21@sha256:99e61abcff91a9b1333463bd8451fb18495d6eba9250ac66a338b518f8278320
+CS_VERSION = release-v5.3.5
+CS_COMMIT = 246b2c14b8562012b02d0ac462d667fe49e1a937
 GOLANGCI_LINT_VERSION = v2.15.0
-PKGSITE_VERSION = v0.6.0
+PKGSITE_VERSION = v0.7.0
+
+ifeq ($(origin CONFORMANCE_SERVER), undefined)
+export CONFORMANCE_DEV_MODE = 1
+export CONFORMANCE_SERVER = https://conformance.localhost:8443
+export CONFORMANCE_SERVER_MTLS = https://conformance.localhost:8444
+endif
 
 setup-dev:
 	@make setup-cs
@@ -29,15 +34,6 @@ setup-cs:
 	fi
 	@./scripts/prepare-conformance-suite.sh conformance-suite
 
-	@set -eu; \
-	if [ ! -f "conformance-suite/target/fapi-test-suite.jar" ]; then \
-	  docker run --rm \
-	    --mount "type=bind,src=$${PWD}/conformance-suite,dst=/usr/src/mymaven" \
-	    --workdir /usr/src/mymaven \
-	    "$(CS_MAVEN_IMAGE)" \
-	    mvn -B clean package -DskipTests=true; \
-	fi
-
 test-coverage:
 	@go test -coverprofile=coverage.out $$(go list ./pkg/... ./internal/... | grep -v /internal/oidctest)
 	@go tool cover -html="coverage.out" -o coverage.html
@@ -56,11 +52,11 @@ test-benchmark:
 keys:
 	@./scripts/generate-conformance-certificates.sh
 
-run-cs: keys
+run-cs: keys setup-cs
 	@docker compose up
 
 cs-oidc-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		oidcc-basic-certification-test-plan[server_metadata=discovery][client_registration=dynamic_client] ./examples/oidc/config.json \
 		oidcc-dynamic-certification-test-plan[response_type=code] ./examples/oidc/config.json \
 		oidcc-dynamic-certification-test-plan[response_type=id_token] ./examples/oidc/config.json \
@@ -77,91 +73,92 @@ cs-oidc-tests:
 		--verbose
 
 cs-fapi1-op-mtls-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi1-advanced-final-test-plan[client_auth_type=mtls][fapi_auth_request_method=by_value][fapi_profile=plain_fapi][fapi_response_mode=plain_response] ./examples/fapi1_op_mtls/config.json \
 		--export-dir ./examples/fapi1_op_mtls \
 		--verbose
 
 cs-fapi1-op-mtls-par-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi1-advanced-final-test-plan[client_auth_type=mtls][fapi_auth_request_method=pushed][fapi_profile=plain_fapi][fapi_response_mode=plain_response] ./examples/fapi1_op_mtls_par/config.json \
 		--export-dir ./examples/fapi1_op_mtls_par \
 		--verbose
 
 cs-fapi1-op-private-key-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi1-advanced-final-test-plan[client_auth_type=private_key_jwt][fapi_auth_request_method=by_value][fapi_profile=plain_fapi][fapi_response_mode=plain_response] ./examples/fapi1_op_private_key/config.json \
 		--export-dir ./examples/fapi1_op_private_key \
 		--verbose
 
 cs-fapi1-op-private-key-par-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi1-advanced-final-test-plan[client_auth_type=private_key_jwt][fapi_auth_request_method=pushed][fapi_profile=plain_fapi][fapi_response_mode=plain_response] ./examples/fapi1_op_private_key_par/config.json \
 		--export-dir ./examples/fapi1_op_private_key_par \
 		--verbose
 
 cs-fapi1-op-mtls-jarm-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi1-advanced-final-test-plan[client_auth_type=mtls][fapi_auth_request_method=by_value][fapi_profile=plain_fapi][fapi_response_mode=jarm] ./examples/fapi1_op_mtls_jarm/config.json \
 		--export-dir ./examples/fapi1_op_mtls_jarm \
 		--verbose
 
 cs-fapi1-op-mtls-par-jarm-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi1-advanced-final-test-plan[client_auth_type=mtls][fapi_auth_request_method=pushed][fapi_profile=plain_fapi][fapi_response_mode=jarm] ./examples/fapi1_op_mtls_par_jarm/config.json \
 		--export-dir ./examples/fapi1_op_mtls_par_jarm \
 		--verbose
 
 cs-fapi1-op-private-key-jarm-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi1-advanced-final-test-plan[client_auth_type=private_key_jwt][fapi_auth_request_method=by_value][fapi_profile=plain_fapi][fapi_response_mode=jarm] ./examples/fapi1_op_private_key_jarm/config.json \
 		--export-dir ./examples/fapi1_op_private_key_jarm \
 		--verbose
 
 cs-fapi1-op-private-key-par-jarm-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi1-advanced-final-test-plan[client_auth_type=private_key_jwt][fapi_auth_request_method=pushed][fapi_profile=plain_fapi][fapi_response_mode=jarm] ./examples/fapi1_op_private_key_par_jarm/config.json \
 		--export-dir ./examples/fapi1_op_private_key_par_jarm \
 		--verbose
 
 cs-fapi2-sp-op-mtls-mtls-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi2-security-profile-final-test-plan[client_auth_type=mtls][sender_constrain=mtls][openid=openid_connect][fapi_profile=plain_fapi] ./examples/fapi2_sp_op_mtls_mtls/config.json \
 		--export-dir ./examples/fapi2_sp_op_mtls_mtls \
 		--verbose
 
 cs-fapi2-sp-op-mtls-dpop-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi2-security-profile-final-test-plan[client_auth_type=mtls][sender_constrain=dpop][openid=openid_connect][fapi_profile=plain_fapi] ./examples/fapi2_sp_op_mtls_dpop/config.json \
 		--export-dir ./examples/fapi2_sp_op_mtls_dpop \
 		--verbose
 
 cs-fapi2-sp-op-private-key-mtls-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi2-security-profile-final-test-plan[client_auth_type=private_key_jwt][sender_constrain=mtls][openid=openid_connect][fapi_profile=plain_fapi] ./examples/fapi2_sp_op_private_key_mtls/config.json \
 		--export-dir ./examples/fapi2_sp_op_private_key_mtls \
 		--verbose
 
 cs-fapi2-sp-op-private-key-dpop-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi2-security-profile-final-test-plan[client_auth_type=private_key_jwt][sender_constrain=dpop][openid=openid_connect][fapi_profile=plain_fapi] ./examples/fapi2_sp_op_private_key_dpop/config.json \
+		--expected-skips-file ./examples/fapi2_sp_op_private_key_dpop/skips.json \
 		--export-dir ./examples/fapi2_sp_op_private_key_dpop \
 		--verbose
 
 cs-fapi2-ms-op-jar-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi2-message-signing-final-test-plan[client_auth_type=private_key_jwt][sender_constrain=mtls][authorization_request_type=simple][openid=openid_connect][fapi_request_method=signed_non_repudiation][fapi_profile=plain_fapi][fapi_response_mode=plain_response] ./examples/fapi2_ms_op_jar/config.json \
 		--export-dir ./examples/fapi2_ms_op_jar \
 		--verbose
 
 cs-fapi2-ms-op-jarm-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 			fapi2-message-signing-final-test-plan[client_auth_type=private_key_jwt][sender_constrain=mtls][authorization_request_type=simple][openid=openid_connect][fapi_request_method=unsigned][fapi_profile=plain_fapi][fapi_response_mode=jarm] ./examples/fapi2_ms_op_jarm/config.json \
 		--export-dir ./examples/fapi2_ms_op_jarm \
 		--verbose
 
 cs-fapi1-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi1-advanced-final-test-plan[client_auth_type=private_key_jwt][fapi_auth_request_method=by_value][fapi_profile=plain_fapi][fapi_response_mode=jarm] ./examples/fapi1/config.json \
 		fapi1-advanced-final-test-plan[client_auth_type=mtls][fapi_auth_request_method=by_value][fapi_profile=plain_fapi][fapi_response_mode=jarm] ./examples/fapi1/mtls_config.json \
 		fapi1-advanced-final-test-plan[client_auth_type=private_key_jwt][fapi_auth_request_method=pushed][fapi_profile=plain_fapi][fapi_response_mode=jarm] ./examples/fapi1/config.json \
@@ -170,14 +167,14 @@ cs-fapi1-tests:
 		--verbose
 
 cs-fapiciba-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		fapi-ciba-id1-test-plan[client_auth_type=private_key_jwt][ciba_mode=poll][fapi_ciba_profile=plain_fapi][client_registration=dynamic_client] ./examples/fapiciba/config.json \
 		fapi-ciba-id1-test-plan[client_auth_type=private_key_jwt][ciba_mode=ping][fapi_ciba_profile=plain_fapi][client_registration=dynamic_client] ./examples/fapiciba/config.json \
 		--export-dir ./examples/fapiciba \
 		--verbose
 
 cs-federation-tests:
-	@conformance-suite/venv/bin/python3 conformance-suite/scripts/run-test-plan.py \
+	@conformance-suite/venv/bin/python3 scripts/verify-conformance-results.py --run \
 		openid-federation-entity-joined-to-test-federation-op-test-plan[server_metadata=discovery][client_registration=automatic] ./examples/federation/config.json \
 		--export-dir ./examples/federation \
 		--verbose

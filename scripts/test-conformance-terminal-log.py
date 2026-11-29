@@ -1,94 +1,81 @@
 #!/usr/bin/env python3
-"""Exercise the pinned suite's log retrieval and analyzer without a conformance run."""
-import ast
-import asyncio
-import fnmatch
+"""Verify acceptance against the release's original analyzer and completed exports."""
+from contextlib import redirect_stdout
 import json
 from pathlib import Path
+import runpy
 import sys
-from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
 
 
-async def main(runner, failures):
-    tree = ast.parse(runner.read_bytes())
-    names = {"IncompleteTestLog", "order_test_log", "get_terminal_test_log", "analyze_result_logs"}
-    definitions = [node for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
-                   and node.name in names]
-    sleep = AsyncMock()
-    timeout = Mock(wraps=asyncio.timeout)
-    fixture = {"asyncio": SimpleNamespace(sleep=sleep, timeout=timeout), "fnmatch": fnmatch}
-    exec(compile(ast.Module(body=definitions, type_ignores=[]), str(runner), "exec"), fixture)
-    read = fixture["get_terminal_test_log"]
-    analyze = fixture["analyze_result_logs"]
-    module, module_id = "oidcc-server-rotate-keys", "synthetic-exact-module"
+class ResultTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        verifier = runpy.run_path("scripts/verify-conformance-results.py")
+        cls.run_native = staticmethod(verifier["run"])
+        cls.check_module = staticmethod(verifier["check_module"])
+        suite = verifier["SUITE_SCRIPTS"]
+        sys.path.insert(0, str(suite))
+        with redirect_stdout(sys.stdout):
+            cls.analyze = staticmethod(runpy.run_path(str(suite / "run-test-plan.py"))["analyze_result_logs"])
+        cls.skips = json.loads(Path("examples/fapi2_sp_op_private_key_dpop/skips.json").read_bytes())
+        cls.failures = json.loads(Path("examples/oidc/failures.json").read_bytes())
 
-    # The native log endpoint can return a result before its block start at
-    # the same millisecond. The expected failure is already in the raw log.
-    start = {"startBlock": True, "src": "-START-BLOCK-", "blockId": "tied", "msg": "fixture", "time": 10}
-    result = {"result": "SUCCESS", "src": "MapJwksToValidationLocation", "blockId": "tied", "time": 10}
-    expected = {"result": "FAILURE", "src": "VerifyNewJwksHasNewSigningKey", "time": 11}
-    tied = [result, start, expected]
-    incomplete = [result, expected]
-    ordered = [start, result, expected]
+    def test_exact_skip(self):
+        skip, = self.skips
+        name, config = skip["test-name"], skip["configuration-filename"]
+        info = {"testName": name, "testId": "synthetic", "variant": skip["variant"], "status": "FINISHED", "result": "SKIPPED"}
+        event = {"src": name, "msg": skip["skip-message"], "result": "SKIPPED"}
 
-    async def check(responses, expected_reads, error=None):
-        sleep.reset_mock()
-        timeout.reset_mock()
-        fetch = AsyncMock(side_effect=responses)
-        try:
-            logs = await read(SimpleNamespace(get_test_log=fetch), module_id)
-        except ValueError as exc:
-            if error is None or error not in str(exc):
-                raise
-            logs = None
-        else:
-            assert error is None
-        assert fetch.await_count == expected_reads
-        assert all(call.args == (module_id,) for call in fetch.await_args_list)
-        assert sleep.await_count == expected_reads - 1
-        assert all(call.args == (0.2,) for call in sleep.await_args_list)
-        if expected_reads > 1:
-            timeout.assert_called_once_with(2)
-        return logs
+        def check(details, events, config_file=config):
+            return self.check_module({"testInfo": details, "results": events}, config_file, [], self.skips, self.analyze)
 
-    def counts(logs):
-        counters = dict.fromkeys(("EXPECTED_FAILURES", "UNEXPECTED_FAILURES", "EXPECTED_FAILURES_NOT_HAPPEN"), 0)
-        analyze(module_id, module, {"response_type": "code"}, "FAILED", {"config_file": "./examples/oidc/config.json"},
-                logs, json.loads(failures.read_bytes()), [], counters)
-        return counters
+        self.assertEqual(check(info, [event]), self.skips)
+        cases = [
+            (info, [], config), (info, [dict(event, msg="other")], config),
+            (info, [dict(event, src="another module")], config), (info, [event, event], config),
+            (dict(info, result="FAILED"), [event], config), (dict(info, result="PASSED"), [event], config),
+            (dict(info, status="INTERRUPTED"), [event], config), (info, [event], "./examples/other/config.json"),
+            (dict(info, variant={**info["variant"], "client_auth_type": "mtls"}), [event], config),
+            (dict(info, variant={**info["variant"], "sender_constrain": "mtls"}), [event], config),
+            (info, [event, {"result": "FAILURE", "src": "RequiredCondition"}], config),
+        ]
+        for index, case in enumerate(cases):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                check(*case)
 
-    assert await check([tied], 1) == ordered
-    assert tied == [result, start, expected]
-    assert counts(ordered) == {"EXPECTED_FAILURES": 1, "UNEXPECTED_FAILURES": 0, "EXPECTED_FAILURES_NOT_HAPPEN": 0}
-    assert await check([incomplete, tied], 2) == ordered
-    await check([incomplete] * 6, 6, "Missing conformance log block start")
-    await check([[result, {**start, "time": 11}, expected]], 1, "different timestamp")
-    await check([[start, result, dict(start), expected]], 1, "Duplicate")
-    assert counts(await check([[result, start]], 1))["EXPECTED_FAILURES_NOT_HAPPEN"] == 1
-    assert counts(await check([[*tied, {"result": "FAILURE", "src": "UnexpectedCondition", "time": 12}]], 1))[
-        "UNEXPECTED_FAILURES"
-    ] == 1
+    def test_native_failures_cannot_pass(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            runner = root / "run-test-plan.py"
+            with patch.dict(self.run_native.__globals__, {"SUITE_SCRIPTS": root}):
+                runner.write_text('raise SystemExit(7)\n')
+                self.assertEqual(self.run_native(["--export-dir", tmp]), 7)
+                runner.write_text('print("Unknown block ID in results: test-fixture")\n')
+                with self.assertRaisesRegex(ValueError, "stopped reading"):
+                    self.run_native(["--export-dir", tmp])
 
-    fixture["asyncio"].timeout = lambda seconds: asyncio.timeout(0.001)
-    calls = 0
+    def test_complete_log(self):
+        start = {"startBlock": True, "src": "-START-BLOCK-", "blockId": "tied", "msg": "fixture", "time": 10}
+        result = {"result": "SUCCESS", "src": "MapJwksToValidationLocation", "blockId": "tied", "time": 10}
+        expected = {"result": "FAILURE", "src": "VerifyNewJwksHasNewSigningKey", "time": 11}
+        info = {"testId": "synthetic", "testName": "oidcc-server-rotate-keys", "variant": {"response_type": "code"},
+                "status": "FINISHED", "result": "FAILED"}
 
-    async def delayed_fetch(test_id):
-        nonlocal calls
-        assert test_id == module_id
-        calls += 1
-        if calls == 1:
-            return incomplete
-        await asyncio.sleep(60)
+        def check(events):
+            return self.check_module({"testInfo": info, "results": events}, "./examples/oidc/config.json",
+                                     self.failures, [], self.analyze)
 
-    try:
-        await read(SimpleNamespace(get_test_log=delayed_fetch), module_id)
-    except TimeoutError:
-        assert calls == 2
-    else:
-        raise AssertionError("incomplete terminal log passed its timeout")
-    print("Conformance log order preserves every condition and rejects incomplete or invalid block order")
+        tied = [result, start, expected]
+        self.assertEqual(check([start, result, expected]), [])
+        for index, events in enumerate((tied, [result, expected], [result, dict(start, time=12), expected],
+                                        [start, result, dict(start), expected], [result, start],
+                                        [*tied, {"result": "FAILURE", "src": "Unexpected", "time": 12}])):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                check(events)
 
 
 if __name__ == "__main__":
-    asyncio.run(main(Path(sys.argv[1]), Path(sys.argv[2])))
+    unittest.main()

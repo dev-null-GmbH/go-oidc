@@ -8,6 +8,22 @@ trap 'rm -rf "$temporary_root"' EXIT
 
 "$tool_root/scripts/test-conformance-evidence-bundle.sh"
 
+# A partially migrated checkout must not publish incomplete image provenance.
+image_fixture="$temporary_root/image-layout"
+mkdir -p "$image_fixture/scripts"
+cp "$tool_root/Makefile" "$tool_root/docker-compose.yml" "$image_fixture/"
+cp "$tool_root/scripts/prepare-conformance-suite.sh" "$image_fixture/scripts/"
+(
+  cd "$image_fixture"
+  python3 "$tool_root/scripts/conformance-release-images.py" |
+    jq -e 'keys == ["mongodb", "nginx", "server"]' >/dev/null
+  printf '\nCS_MAVEN_IMAGE = maven:test\n' >> Makefile
+  if python3 "$tool_root/scripts/conformance-release-images.py" >/dev/null 2>&1; then
+    echo "A mixed historical and official image layout was accepted" >&2
+    exit 1
+  fi
+)
+
 asset_dir="$temporary_root/assets"
 source_dir="$temporary_root/source"
 conformance_archives_dir="$temporary_root/conformance-archives"

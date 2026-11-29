@@ -6,38 +6,35 @@ services:
   mongodb:
     image: mongo:8.3.13@sha256:e16e606f792ea89d2b4907b54e5e31eb86a7a23e27231dce3a982cc8f2d73cd2
     command: ["mongod", "--ipv6", "--bind_ip_all"]
+    volumes:
+      - ./scripts/conformance-log-index.js:/docker-entrypoint-initdb.d/conformance-log-index.js:ro
   nginx:
-    build:
-      context: ./conformance-suite/nginx
-      dockerfile: Dockerfile-static
+    image: registry.gitlab.com/openid/conformance-suite/nginx:release-v5.3.5@sha256:fd5ae05bf2a8f246f600b16a198dd670051bbad44f0b59d903da6e294e02707d
+    command: ["nginx", "-c", "/etc/oidf/dual-stack.conf", "-g", "daemon off;"]
     ports:
      - "8443:8443"
      - "8444:8444"
      - "8445:8445"
     volumes:
-     - ./conformance-suite/src/main/resources/:/usr/share/nginx/html/
+     - ./conformance-suite/conformance-runtime/dual-stack.conf:/etc/oidf/dual-stack.conf:ro
      - ./examples/keys/server.crt:/etc/ssl/certs/nginx-selfsigned.crt:ro
      - ./examples/keys/server.key:/etc/ssl/private/nginx-selfsigned.key:ro
     depends_on:
      - server
   server:
-    build:
-      context: ./conformance-suite/server-dev
-    ports:
-     - "9999:9999"
-    volumes:
-     - ./conformance-suite/target/:/server/
-    command: >
-      java
-      -Xdebug -Xrunjdwp:transport=dt_socket,address=*:9999,server=y,suspend=n
-      -Djdk.tls.maxHandshakeMessageSize=65536
-      -Djava.net.preferIPv6Addresses=true
-      -jar /server/fapi-test-suite.jar
-      --fintechlabs.base_url=https://conformance.localhost:8443
-      --fintechlabs.base_mtls_url=https://conformance.localhost:8444
-      --fintechlabs.devmode=true
-      --fintechlabs.startredir=true
-      --openid.mongodb.targetFeatureCompatibilityVersion=8.3
+    image: registry.gitlab.com/openid/conformance-suite:release-v5.3.5@sha256:576ad9d6ea4230a6d58623a03c17c74e2ae1438cceec252f8721daa53a705961
+    environment:
+      BASE_URL: https://conformance.localhost:8443
+      BASE_MTLS_URL: https://conformance.localhost:8444
+      # Spring registers both providers even in local devmode. Use its fixture IDs.
+      OIDC_GITLAB_CLIENTID: gitlab-client
+      OIDC_GOOGLE_CLIENTID: google-client
+      JAVA_EXTRA_ARGS: >-
+        -Djdk.tls.maxHandshakeMessageSize=65536
+        -Djava.net.preferIPv6Addresses=true
+        -Dfintechlabs.devmode=true
+        -Dfintechlabs.startredir=true
+        -Dopenid.mongodb.targetFeatureCompatibilityVersion=8.3
     depends_on:
      - mongodb
     logging:

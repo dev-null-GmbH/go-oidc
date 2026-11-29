@@ -90,21 +90,16 @@ toolchain_directive="$(awk '$1 == "toolchain" {print $2; exit}' go.mod)"
 actual_go_version="$(go env GOVERSION)"
 conformance_version="$(awk '$1 == "CS_VERSION" && $2 == "=" {print $3; exit}' Makefile)"
 conformance_commit="$(awk '$1 == "CS_COMMIT" && $2 == "=" {print $3; exit}' Makefile)"
-maven_image="$(awk '$1 == "CS_MAVEN_IMAGE" && $2 == "=" {print $3; exit}' Makefile)"
 python_version="$(awk '$1 == "PYTHON_VERSION:" {gsub(/"/, "", $2); print $2; exit}' .github/workflows/conformance.yml)"
-mongo_image="$(awk '$1 == "image:" && $2 ~ /^mongo:/ {print $2; exit}' docker-compose.yml)"
-nginx_image="$(awk -F '"' '/^readonly nginx_image=/ {print $2; exit}' scripts/prepare-conformance-suite.sh)"
-temurin_image="$(awk -F '"' '/^readonly temurin_image=/ {print $2; exit}' scripts/prepare-conformance-suite.sh)"
+image_metadata="$(python3 "$tool_root/scripts/conformance-release-images.py")"
+# Keep the historical manifest bytes for previously issued release assets.
+image_fields="$(sed '1d;$d;s/^/    /' <<< "$image_metadata")"
 
 if [[ ! "$module_path" =~ ^[A-Za-z0-9._/-]+$ || \
       ! "$go_directive" =~ ^[0-9]+\.[0-9]+([.][0-9]+)?$ || \
       ! "$actual_go_version" =~ ^go[0-9]+\.[0-9]+([.][0-9]+)?$ || \
       ! "$conformance_version" =~ ^release-v[0-9]+\.[0-9]+\.[0-9]+$ || \
-      ! "$conformance_commit" =~ ^[0-9a-f]{40}$ || \
-      ! "$maven_image" =~ @sha256:[0-9a-f]{64}$ || \
-      ! "$mongo_image" =~ @sha256:[0-9a-f]{64}$ || \
-      ! "$nginx_image" =~ @sha256:[0-9a-f]{64}$ || \
-      ! "$temurin_image" =~ @sha256:[0-9a-f]{64}$ ]]; then
+      ! "$conformance_commit" =~ ^[0-9a-f]{40}$ ]]; then
   echo "Release metadata contains an invalid value" >&2
   exit 1
 fi
@@ -171,10 +166,7 @@ cat > "$output_dir/RELEASE-MANIFEST.json" <<EOF
     "requirementsLockSHA256": "$lock_sha256",
     "evidence": "CONFORMANCE-EVIDENCE.tar",
     "images": {
-      "maven": "$maven_image",
-      "mongodb": "$mongo_image",
-      "nginx": "$nginx_image",
-      "temurin": "$temurin_image"
+$image_fields
     }
   },
   "patchInventory": "PATCHES.txt",
