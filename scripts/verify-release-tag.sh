@@ -24,7 +24,7 @@ fi
 
 tag_headers="$(
   git -C "$source_root" cat-file tag "refs/tags/$tag" |
-    awk 'NF == 0 { exit } { print }'
+    awk 'BEGIN { headers = 1 } NF == 0 { headers = 0 } headers { print }'
 )"
 tag_object="$(awk '$1 == "object" && NF == 2 {print $2}' <<< "$tag_headers")"
 tag_type="$(awk '$1 == "type" && NF == 2 {print $2}' <<< "$tag_headers")"
@@ -52,5 +52,10 @@ git -C "$source_root" config --local gpg.minTrustLevel fully
 
 git -C "$source_root" verify-tag "$tag"
 
-printf 'Verified signed annotated tag %s directly identifies commit %s\n' \
+git -C "$source_root" cat-file tag "refs/tags/$tag" |
+  (cd "$tool_root" && GOWORK=off GO111MODULE=off GOTOOLCHAIN=local \
+    go run ./scripts/release-tag-approval.go verify "$tag" "$release_commit" \
+      "$tool_root/.github/release-pq-signers")
+
+printf 'Verified SSH and ML-DSA-65 approval for tag %s at commit %s\n' \
   "$tag" "$release_commit"
