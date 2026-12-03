@@ -38,9 +38,10 @@ approval="$(
   go run "$tool_root/scripts/release-tag-approval.go" input "$valid_tag" "$release_commit" greg6775 |
     go run "$tool_root/scripts/testdata/release-approval.go" "$key_dir/greg6775.pem"
 )"
-# Mirror the externally managed Actions variable. It is not read from Git.
+# Fingerprint the fixture's DER bytes even on runners without an ML-DSA provider.
+openssl asn1parse -in "$key_dir/greg6775.pem" -noout -out "$temporary_root/signer.der"
 export GO_OIDC_RELEASE_GREG6775_PQ_SHA256
-GO_OIDC_RELEASE_GREG6775_PQ_SHA256="$(openssl pkey -pubin -in "$key_dir/greg6775.pem" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)"
+GO_OIDC_RELEASE_GREG6775_PQ_SHA256="$(openssl dgst -sha256 -r "$temporary_root/signer.der" | cut -d' ' -f1)"
 marker="D0-Release-ML-DSA-65: greg6775 $approval"
 git -C "$temporary_root/repository" tag --annotate "$valid_tag" \
   --message "$valid_tag" --message "$marker"
