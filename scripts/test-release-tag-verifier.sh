@@ -35,10 +35,13 @@ git -C "$temporary_root/repository" commit --quiet -m 'release source'
 release_commit="$(git -C "$temporary_root/repository" rev-parse HEAD)"
 valid_tag='v1.2.3-d0.1'
 approval="$(
-  go run "$tool_root/scripts/release-tag-approval.go" input "$valid_tag" "$release_commit" test-maintainer |
-    go run "$tool_root/scripts/testdata/release-approval.go" "$key_dir/test-maintainer.pem"
+  go run "$tool_root/scripts/release-tag-approval.go" input "$valid_tag" "$release_commit" greg6775 |
+    go run "$tool_root/scripts/testdata/release-approval.go" "$key_dir/greg6775.pem"
 )"
-marker="D0-Release-ML-DSA-65: test-maintainer $approval"
+# Mirror the externally managed Actions variable. It is not read from Git.
+export GO_OIDC_RELEASE_GREG6775_PQ_SHA256
+GO_OIDC_RELEASE_GREG6775_PQ_SHA256="$(openssl pkey -pubin -in "$key_dir/greg6775.pem" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1)"
+marker="D0-Release-ML-DSA-65: greg6775 $approval"
 git -C "$temporary_root/repository" tag --annotate "$valid_tag" \
   --message "$valid_tag" --message "$marker"
 
@@ -78,7 +81,27 @@ expect_denial "$other_tag"
 
 # A key located in the release tree cannot enroll its holder.
 mkdir -p "$temporary_root/repository/.github/release-pq-signers"
-mv "$key_dir/test-maintainer.pem" "$temporary_root/repository/.github/release-pq-signers/"
+mv "$key_dir/greg6775.pem" "$temporary_root/repository/.github/release-pq-signers/"
 expect_denial "$valid_tag"
+
+# During prepare, release-tree and trusted can be the SAME SHA. Copy all
+# tooling and the matching valid public key into the same actual checkout.
+cp -R "$temporary_root/tool/scripts" "$temporary_root/repository/"
+cp "$temporary_root/tool/.github/release-signers" "$temporary_root/repository/.github/"
+"$temporary_root/repository/scripts/verify-release-tag.sh" "$valid_tag" "$release_commit" >/dev/null
+if GO_OIDC_RELEASE_GREG6775_PQ_SHA256="" \
+  "$temporary_root/repository/scripts/verify-release-tag.sh" "$valid_tag" "$release_commit" >/dev/null 2>&1; then
+  echo "Release commit enrolled its own key without an external fingerprint" >&2
+  exit 1
+fi
+if GO_OIDC_RELEASE_GREG6775_PQ_SHA256="$(printf '%064d' 0)" \
+  "$temporary_root/repository/scripts/verify-release-tag.sh" "$valid_tag" "$release_commit" >/dev/null 2>&1; then
+  echo "Release commit overrode a different external fingerprint" >&2
+  exit 1
+fi
+if go run "$tool_root/scripts/release-tag-approval.go" input "$valid_tag" "$release_commit" another-user >/dev/null 2>&1; then
+  echo "Accepted a principal outside the governed tag creation ruleset" >&2
+  exit 1
+fi
 
 echo "Release tag verifier requires both approvals, an enrolled signer and the exact ref"

@@ -130,6 +130,8 @@ jobs:
       - name: Qualify tag, commit, review, checks, and conformance evidence
         id: identity
         env:
+          GO_OIDC_RELEASE_GREG6775_PQ_SHA256: ${{ vars.GO_OIDC_RELEASE_GREG6775_PQ_SHA256 }}
+          GO_OIDC_RELEASE_SCHLAUER_HAX_PQ_SHA256: ${{ vars.GO_OIDC_RELEASE_SCHLAUER_HAX_PQ_SHA256 }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
           EVENT_TYPE: ${{ github.event.action }}
@@ -212,6 +214,8 @@ jobs:
 
       - name: Revalidate trusted tooling and release evidence
         env:
+          GO_OIDC_RELEASE_GREG6775_PQ_SHA256: ${{ vars.GO_OIDC_RELEASE_GREG6775_PQ_SHA256 }}
+          GO_OIDC_RELEASE_SCHLAUER_HAX_PQ_SHA256: ${{ vars.GO_OIDC_RELEASE_SCHLAUER_HAX_PQ_SHA256 }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.qualify.outputs.commit }}
@@ -381,6 +385,8 @@ jobs:
 
       - name: Revalidate trusted tooling and release evidence
         env:
+          GO_OIDC_RELEASE_GREG6775_PQ_SHA256: ${{ vars.GO_OIDC_RELEASE_GREG6775_PQ_SHA256 }}
+          GO_OIDC_RELEASE_SCHLAUER_HAX_PQ_SHA256: ${{ vars.GO_OIDC_RELEASE_SCHLAUER_HAX_PQ_SHA256 }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_COMMIT: ${{ needs.qualify.outputs.commit }}

@@ -6,8 +6,10 @@ package main
 import (
 	"bytes"
 	"crypto/mldsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -21,13 +23,18 @@ import (
 var (
 	validTag    = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+-d0\.[1-9][0-9]*$`)
 	validCommit = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	validLogin  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
 )
 
 const marker = "D0-Release-ML-DSA-65: "
 
+// These are the named maintainers in the governed tag creation ruleset.
+var fingerprintVariables = map[string]string{
+	"greg6775":     "GO_OIDC_RELEASE_GREG6775_PQ_SHA256",
+	"Schlauer-Hax": "GO_OIDC_RELEASE_SCHLAUER_HAX_PQ_SHA256",
+}
+
 func approval(tag, commit, login string) ([]byte, error) {
-	if !validTag.MatchString(tag) || !validCommit.MatchString(commit) || !validLogin.MatchString(login) {
+	if !validTag.MatchString(tag) || !validCommit.MatchString(commit) || fingerprintVariables[login] == "" {
 		return nil, errors.New("invalid release approval identity")
 	}
 	return fmt.Appendf(nil, "d0.release-approval.v1\ngithub.com/dev-null-GmbH/go-oidc\nrefs/tags/%s\n%s\n%s\n", tag, commit, login), nil
@@ -70,6 +77,10 @@ func verify(tag, commit, keyDirectory string) error {
 	block, rest := pem.Decode(rawKey)
 	if block == nil || block.Type != "PUBLIC KEY" || len(bytes.TrimSpace(rest)) != 0 {
 		return errors.New("invalid release public key")
+	}
+	digest := sha256.Sum256(block.Bytes)
+	if os.Getenv(fingerprintVariables[proof[0]]) != hex.EncodeToString(digest[:]) {
+		return errors.New("release public key is not independently pinned for maintainer")
 	}
 	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {
