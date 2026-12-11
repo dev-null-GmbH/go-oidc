@@ -2,7 +2,7 @@ module github.com/dev-null-GmbH/go-oidc/examples/vci
 
 go 1.27.3
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/dev-null-GmbH/go-oidc v0.25.1-d0.17
