@@ -61,6 +61,35 @@ principal in `.github/release-signers`. This keeps the reviewed merge path
 achievable without assuming that GitHub's squash commit can be verified by a
 maintainer's local SSH key.
 
+New release dispatches also require an ML-DSA-65 approval in the SSH-signed
+annotated tag. The verifier loads the public key from `.github/release-pq-signers/<login>.pem`. Before the
+first new release, enroll a named release maintainer's ML-DSA-65 public key
+(PEM SubjectPublicKeyInfo) through a reviewed change after comparing its
+SHA-256 fingerprint with the maintainer over an independently authenticated
+channel. An authorized settings administrator separately pins the SHA-256 of
+its DER SubjectPublicKeyInfo in the protected Actions configuration outside Git.
+Use the repository or restricted organization variable
+`GO_OIDC_RELEASE_GREG6775_PQ_SHA256` for `greg6775` or
+`GO_OIDC_RELEASE_SCHLAUER_HAX_PQ_SHA256` for `Schlauer-Hax`. Store the
+64 lowercase hex characters only. The same fingerprint rule applies when the
+release and trusted tooling come from the same commit. A missing or mismatched
+pin blocks the release. Archive verification
+of previously published checksums and immutable assets remains available.
+
+For local verification take the fingerprint from the same independent authority.
+From the trusted tooling, prepare the release maintainer's exact signing input.
+The tag, target commit, repository, domain separator and login are bound by
+the signature. With a compatible OpenSSL or an offline signing device,
+sign those bytes with pure ML-DSA-65 and the empty context.
+
+```sh
+go run ./scripts/release-tag-approval.go input "$tag" "$release_commit" "$login" > "$private_dir/approval-input"
+openssl pkeyutl -sign -rawin -inkey "$offline_key" -in "$private_dir/approval-input" -out "$private_dir/approval.sig"
+approval="$(openssl base64 -A -in "$private_dir/approval.sig")"
+git tag -s "$tag" "$release_commit" -m "$tag" -m "D0-Release-ML-DSA-65: $login $approval"
+./scripts/verify-release-tag.sh "$tag" "$release_commit"
+```
+
 Every release follows this order:
 
 1. Before any release tag exists, enable immutable releases and the audited
