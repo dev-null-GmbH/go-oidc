@@ -183,13 +183,20 @@ JWT = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
 ISSUER_HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+actions\.githubusercontent\.com")
 
 
+# GitHub's run service puts the plan and job identifiers after idtoken.
+# Keep the empty segment intact. Normalizing the path changes the target.
+GUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+RUN_TOKEN = re.compile(rf"/[0-9]{{1,20}}//idtoken/{GUID}/{GUID}", re.I | re.ASCII)
+
+
 def token_target(raw_url, audience):
     if not raw_url.isascii() or any(ord(char) <= 32 or ord(char) >= 127 for char in raw_url):
         raise InvalidInput
     url = urlsplit(raw_url)
     if (
         url.scheme != "https" or not ISSUER_HOST.fullmatch(url.hostname or "")
-        or url.netloc != url.hostname or url.fragment or not url.path.lower().endswith("/idtoken")
+        or url.netloc != url.hostname or url.fragment
+        or not (url.path.lower().endswith("/idtoken") or RUN_TOKEN.fullmatch(url.path))
     ):
         raise InvalidInput
     pairs = parse_qsl(url.query, strict_parsing=True, keep_blank_values=True, max_num_fields=16)
@@ -269,18 +276,23 @@ def main():
     parser.add_argument("directory")
     parser.add_argument("name")
     parser.add_argument("--days", required=True, type=bounded_int)
+    stage = "archive"
     try:
         args = parser.parse_args()
         archive = build_archive(args.directory.rstrip("/") or "/")
         manifest = make_manifest(os.environ, args.name, args.days, archive)
         wire = json.dumps(manifest, sort_keys=True, ensure_ascii=True, separators=(",", ":")).encode("ascii")
         with tempfile.TemporaryDirectory() as work:
+            stage = "compiler"
             binary = build_helper(Path(work))
+            stage = "oidc"
             token = request_token(os.environ, wire)
             frame = token.encode("ascii") + b"\n" + wire + b"\n"
+            stage = "transfer"
             result = subprocess.run([str(binary), str(HERE / "evidence-root.pem"), str(HERE / "receipt-public.pem")],
                                     input=frame + archive, env={}, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, timeout=WAIT_SECONDS + 5, check=True)
+        stage = "receipt"
         receipt_digest = result.stdout.decode("ascii").rstrip("\n")
         if not DIGEST.fullmatch(receipt_digest):
             raise InvalidInput
@@ -288,7 +300,7 @@ def main():
         return 0
     except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError, http.client.HTTPException,
             zipfile.LargeZipFile, subprocess.SubprocessError):
-        print("Evidence handoff failed", file=sys.stderr)
+        print("Evidence handoff failed at", stage, file=sys.stderr)
         return 1
 
 
