@@ -108,6 +108,9 @@ jobs:
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: d0-trusted
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,10 +133,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/rescan-release.sh "$RUNNER_TEMP/release-evidence"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: fork-release-security-${{ github.run_id }}
-          path: ${{ runner.temp }}/release-evidence/
-          retention-days: 30
-          if-no-files-found: error
+      - name: Retain scan reports in private S3
+        if: >-
+          always() && github.repository == 'dev-null-GmbH/go-oidc' && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          D0_REPORT_NAME: fork-release-security-${{ github.run_id }}
+          D0_REPORT_DIRECTORY: ${{ runner.temp }}/release-evidence
+        shell: bash
+        run: |
+          go_version=$(GOTOOLCHAIN=local GOENV=off go version 2>/dev/null || true)
+          if ! [[ "$go_version" == 'go version go1.27.5 '* ]]; then
+            helper_image=golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50
+            if ! docker image inspect "$helper_image" >/dev/null 2>&1; then
+              docker pull --platform=linux/amd64 "$helper_image"
+            fi
+          fi
+          python3 -IB "$GITHUB_WORKSPACE/.github/artifacts/rescan/send.py" "$D0_REPORT_DIRECTORY" "$D0_REPORT_NAME" --days 30
